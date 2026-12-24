@@ -1,4 +1,4 @@
-{{- if .Values.wazuh.master.enabled }}
+{{- if and .Values.wazuh.enabled .Values.wazuh.master.enabled }}
 {{- if .Values.wazuh.master.networkPolicy.enabled -}}
 kind: NetworkPolicy
 apiVersion: networking.k8s.io/v1
@@ -14,19 +14,34 @@ spec:
     - Ingress
     - Egress
   ingress:
+    # Agents
+    - ports:
+        {{- range include "wazuh.manager.agentPorts" . | fromYamlArray }}
+        - protocol: TCP
+          port: {{ .port }}
+        {{- end }}
+        {{- if and .Values.wazuh.loadBalancer.enabled .Values.webhookListener.enabled }}
+        - protocol: TCP
+          port: {{ .Values.webhookListener.service.containerPort }}
+        {{- end }}
+      {{- if and .Values.wazuh.loadBalancer.enabled .Values.wazuh.loadBalancer.sourceCIDRs }}
+      from:
+        - podSelector: {}
+        {{- range .Values.wazuh.loadBalancer.sourceCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      {{- end }}
+    # Server API
     - ports:
         {{- range .Values.wazuh.master.service.ports }}
         - protocol: {{ .protocol | default "TCP" }}
-          port: {{ .port }}
+          port: {{ .targetPort }}
         {{- end }}
       from:
         - podSelector:
             matchLabels:
               app: {{ include "wazuh.fullname" . }}-dashboard
-        - podSelector:
-            matchLabels:
-              app: {{ include "wazuh.fullname" . }}-agent
-              node-type: agent
     - ports:
         - protocol: TCP
           port: {{ .Values.wazuh.service.port }}
@@ -47,34 +62,6 @@ spec:
       {{- if .Values.webhookListener.sourceCIDRs }}
       from:
         {{- range .Values.webhookListener.sourceCIDRs }}
-        - ipBlock:
-            cidr: {{ . }}
-        {{- end }}
-      {{- end }}
-    {{- end }}
-    {{- if .Values.wazuh.loadBalancer.enabled }}
-    - ports:
-        {{- range .Values.wazuh.master.service.ports }}
-        - protocol: {{ .protocol | default "TCP" }}
-          port: {{ .port }}
-        {{- end }}
-        {{- range .Values.wazuh.worker.service.ports }}
-        - protocol: {{ .protocol | default "TCP" }}
-          port: {{ .port }}
-        {{- end }}
-        {{- if .Values.wazuh.syslog_enable }}
-        - protocol: TCP
-          port: 514
-        - protocol: UDP
-          port: 514
-        {{- end }}
-        {{- if .Values.webhookListener.enabled }}
-        - protocol: TCP
-          port: {{ .Values.webhookListener.service.containerPort }}
-        {{- end }}
-      {{- if .Values.wazuh.loadBalancer.sourceCIDRs }}
-      from:
-        {{- range .Values.wazuh.loadBalancer.sourceCIDRs }}
         - ipBlock:
             cidr: {{ . }}
         {{- end }}

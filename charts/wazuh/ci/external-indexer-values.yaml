@@ -1,0 +1,10 @@
+# CI values: managers and dashboard on an indexer that this release does not deploy
+credentials:
+  existingSecret: wazuh-credentials
+indexer:
+  enabled: false
+externalIndexer:
+  enabled: true
+  host: https://indexer.example.com
+  port: 9200
+  caSecret: indexer-ca

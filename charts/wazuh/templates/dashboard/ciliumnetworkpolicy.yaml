@@ -33,7 +33,7 @@ spec:
             node-type: master
       toPorts:
         - ports:
-            - port: {{ include "wazuh.getPortByName" (dict "portName" "api" "ports" .Values.wazuh.master.service.ports) | quote }}
+            - port: {{ include "wazuh.getPortByName" (dict "portName" "api" "ports" .Values.wazuh.master.service.ports "field" "targetPort") | quote }}
               protocol: TCP
     {{- include "wazuh.ciliumNetworkPolicy.dnsEgress" . | nindent 4 }}
     {{- with .Values.dashboard.ciliumNetworkPolicy.extraEgresses }}

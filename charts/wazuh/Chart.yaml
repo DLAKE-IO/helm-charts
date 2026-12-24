@@ -2,14 +2,26 @@ apiVersion: v2
 name: wazuh
 description: Wazuh is a free and open source security platform that unifies XDR and SIEM protection for endpoints and cloud workloads.
 type: application
-appVersion: 4.14.9
-version: 2.8.1
+appVersion: 5.0.0
+version: 3.0.0
 annotations:
   artifacthub.io/prerelease: "false"
   artifacthub.io/category: security
   artifacthub.io/changes: |
     - kind: changed
-      description: "Bump Wazuh to 4.14.9 (indexer, dashboard and manager image tags, appVersion); pin agent image to kinseii/wazuh-agent:4.14.1, the newest published tag (4.14.7 and 4.14.9 do not exist on Docker Hub)"
+      description: "BREAKING: run Wazuh 5.0.0 (indexer, dashboard, manager, agent). A Wazuh 4.x release cannot be upgraded in place, and the chart refuses to try: see the README section \"Migrating from chart 2.x\""
+    - kind: changed
+      description: "BREAKING: one credentials block replaces indexer.cred, dashboard.cred, wazuh.apiCred and wazuh.key; passwords left empty are generated once and kept"
+    - kind: changed
+      description: "BREAKING: agents use the official wazuh/wazuh-agent image, enroll with a password over verified TLS on port 1517, and keep their identity on the node"
+    - kind: added
+      description: "wazuh.config writes any option of wazuh-manager.conf from YAML; wazuh.agentService publishes the agent ports of all managers; startup probes on every component"
+    - kind: removed
+      description: "Values without a counterpart in Wazuh 5.0: syslog listener, SMTP alerts, local rules and decoders. Setting one stops the render and names the replacement"
+    - kind: fixed
+      description: "Worker anti-affinity, agent.podAnnotations, indexer.additionalConfigs templates, the URL of an external indexer, and the API Service name of releases not called wazuh"
+    - kind: fixed
+      description: "OIDC and SAML with the default values no longer make the indexer refuse every password, including the ones of the dashboard and the managers"
   artifacthub.io/links: |
     - name: application source
       url: https://github.com/wazuh/wazuh

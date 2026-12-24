@@ -1,11 +1,17 @@
 {{- if .Values.agent.enabled }}
+{{- $fullname := include "wazuh.fullname" . }}
+{{- $image := printf "%s:%v" .Values.agent.images.repository .Values.agent.images.tag }}
+{{- $token := .Values.agent.enrollmentTokenSecret }}
+{{- $join := .Values.agent.joinManager }}
+{{- $https := .Values.wazuh.config.remote.https }}
+{{- $verifyCa := and (not $token) (has $join.tlsVerification (list "full" "certificate")) }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ include "wazuh.fullname" . }}-agent
+  name: {{ $fullname }}-agent
   namespace: {{ .Release.Namespace }}
   labels:
-    app: {{ include "wazuh.fullname" . }}-agent
+    app: {{ $fullname }}-agent
     {{- with .Values.agent.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -19,18 +25,22 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-      app: {{ include "wazuh.fullname" . }}-agent
+      app: {{ $fullname }}-agent
       node-type: agent
   template:
     metadata:
-      name: {{ include "wazuh.fullname" . }}-agent
-      {{- with .Values.agent.podAnnotations }}
-      {{- toYaml . | nindent 6 }}
-      {{- end }}
       labels:
-        app: {{ include "wazuh.fullname" . }}-agent
+        app: {{ $fullname }}-agent
         node-type: agent
         {{- with .Values.agent.extraPodLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        kubectl.kubernetes.io/default-container: wazuh-agent
+        {{- if .Values.autoreload.enabled }}
+        checksum/configmap: {{ include (print $.Template.BasePath "/agent/configmap.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.agent.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
@@ -38,6 +48,9 @@ spec:
       {{- with .Values.agent.extraSpec.pod }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
+      automountServiceAccountToken: {{ .Values.agent.serviceAccount.automountServiceAccountToken | default false }}
+      # The variables of the Services, such as WAZUH_PORT, would mix with the settings of the image.
+      enableServiceLinks: false
       {{- with .Values.agent.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -63,99 +76,150 @@ spec:
       {{- end }}
       {{- if .Values.wazuh.images.imagePullSecrets.enabled }}
       imagePullSecrets:
-      {{- range .Values.wazuh.images.imagePullSecrets.secret }}
+        {{- range .Values.wazuh.images.imagePullSecrets.secret }}
         - name: {{ . }}
+        {{- end }}
       {{- end }}
-      {{- end }}
+      initContainers:
+        - name: install-config
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.agent.images.pullPolicy }}
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              # Copied next to its place, then renamed: a directory that exists is complete.
+              if [ ! -d /data/etc ]; then
+                rm -rf /data/etc.tmp
+                cp -a /var/ossec/etc /data/etc.tmp
+                mv /data/etc.tmp /data/etc
+              fi
+              # Directories and packaged files only: the state of the agent is not in the image.
+              mkdir -p /data/queue
+              cp -a /var/ossec/queue/. /data/queue/
+
+              {{- if $token }}
+              # The packaged file makes the entrypoint use the token, which only an agent without a key needs.
+              if [ ! -s /data/etc/client.keys ]; then
+                cp -a /var/ossec/etc/ossec.conf /data/etc/
+              fi
+              {{- else }}
+              # The entrypoint only fills in the packaged file, so it starts from it every time.
+              cp -a /var/ossec/etc/ossec.conf /data/etc/
+              sed -i "s#</agent_name>#&\n      <groups>$WAZUH_AGENT_GROUPS</groups>#" /data/etc/ossec.conf
+              install -g 101 -m 0640 /enrollment/authd.pass /data/etc/
+              {{- end }}
+              install -g 101 -m 0640 /config/local_internal_options.conf /data/etc/
+          {{- if not $token }}
+          env:
+            - name: WAZUH_AGENT_GROUPS
+              value: {{ $join.wazuh.group | quote }}
+          {{- end }}
+          {{- with .Values.agent.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.agent.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: wazuh-data
+              mountPath: /data
+            - name: wazuh-config
+              mountPath: /config
+              readOnly: true
+            {{- if not $token }}
+            - name: wazuh-enrollment
+              mountPath: /enrollment
+              readOnly: true
+            {{- end }}
       containers:
         - name: wazuh-agent
           {{- with .Values.agent.extraSpec.container }}
-            {{- toYaml . | nindent 10 }}
+          {{- toYaml . | nindent 10 }}
           {{- end }}
-          image: {{ .Values.agent.images.repository }}:{{ .Values.agent.images.tag }}
+          image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.agent.images.pullPolicy }}
-          ports:
-            - name: agent-http
-              containerPort: {{ .Values.agent.service.port }}
-              protocol: TCP
           {{- with .Values.agent.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           env:
-            - name: WAZUH_MANAGER_SERVER
-              value: {{ or .Values.agent.joinManager.workerHost (printf "%s-manager-worker.%s.svc.cluster.local" (include "wazuh.fullname" .) .Release.Namespace) }}
-            - name: WAZUH_REGISTRATION_SERVER
-              value: {{ or .Values.agent.joinManager.managerHost (printf "%s.%s.svc.cluster.local" (include "wazuh.fullname" .) .Release.Namespace) }}
-            {{- if .Values.wazuh.authd.enabled }}
-            - name: WAZUH_REGISTRATION_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.wazuh.authd.existingSecret | default "wazuh-authd-pass" }}
-                  key: authd.pass
-            {{- end }}
-            - name: JOIN_MANAGER_PROTOCOL
-              value: {{ .Values.agent.joinManager.scheme }}
-            - name: JOIN_MANAGER_MASTER_HOST
-              value: {{ or .Values.agent.joinManager.managerHost (printf "%s.%s.svc.cluster.local" (include "wazuh.fullname" .) .Release.Namespace) }}
-            - name: JOIN_MANAGER_WORKER_HOST
-              value: {{ or .Values.agent.joinManager.workerHost (printf "%s-manager-worker.%s.svc.cluster.local" (include "wazuh.fullname" .) .Release.Namespace) }}
-            - name: JOIN_MANAGER_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.agent.apiCred.existingSecret | default "wazuh-api-cred" }}
-                  key: API_USERNAME
-            - name: JOIN_MANAGER_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.agent.apiCred.existingSecret | default "wazuh-api-cred" }}
-                  key: API_PASSWORD
-            - name: JOIN_MANAGER_API_PORT
-              value: {{ .Values.agent.joinManager.apiPort | quote }}
-            - name: JOIN_MANAGER_PORT
-              value: {{ .Values.agent.joinManager.agentsEvents | quote }}
             - name: K8S_NODE_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
-            - name: NODE_NAME
+            - name: WAZUH_AGENT_NAME
               value: "{{ .Values.agent.namePrefix }}$(K8S_NODE_NAME)"
-            - name: WAZUH_GROUPS
-              value: {{ .Values.agent.joinManager.wazuh.group | quote }}
-            {{- if and .Values.wazuh.enabled .Values.wazuh.master.enabled }}
-            - name: HEALTH_CHECK_PROCESSES
-              value: "ossec-execd,ossec-syscheckd,ossec-logcollector,wazuh-modulesd,ossec-authd"
+            {{- if $token }}
+            - name: WAZUH_ENROLLMENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $token }}
+                  key: token
+            {{- else }}
+            - name: WAZUH_MANAGER_ENDPOINT
+              value: {{ printf "%s:%v%s"
+                ($join.managerHost | default (printf "%s-manager-agents.%s.svc.cluster.local" $fullname .Release.Namespace))
+                ($join.port | default $https.port)
+                ($https.global_prefix | default "/wazuh-manager/") | quote }}
+            - name: WAZUH_AGENT_SSL_VERIFICATION
+              value: {{ $join.tlsVerification }}
+            {{- if $verifyCa }}
+            - name: WAZUH_MANAGER_CA
+              value: /wazuh-ca/ca.crt
+            {{- end }}
             {{- end }}
           {{- with .Values.agent.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
-            - name: local-internal-options
-              mountPath: /tmp/local_internal_options.conf
-              subPath: local_internal_options.conf
+            # The identity of the agent and the state of its modules, kept on the node.
+            - name: wazuh-data
+              mountPath: /var/ossec/etc
+              subPath: etc
+            - name: wazuh-data
+              mountPath: /var/ossec/queue
+              subPath: queue
+            {{- if $verifyCa }}
+            - name: wazuh-ca
+              mountPath: /wazuh-ca
               readOnly: true
+            {{- end }}
             {{- with .Values.agent.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          lifecycle:
-            postStart:
-              exec:
-                command: ["/bin/sh", "-c", "sleep 5; cat /tmp/local_internal_options.conf >> /var/ossec/etc/local_internal_options.conf"]
           {{- with .Values.agent.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
         {{- with .Values.agent.extraContainers }}
-          {{- toYaml . | nindent 8 }}
-        {{- end }}
-      {{- $indexerFullname := include "wazuh.indexer.fullname" . }}
-      volumes:
-        - name: local-internal-options
-          configMap:
-            name: {{ $indexerFullname }}-agent-local-internal-options
-            defaultMode: 0644
-      {{- with .Values.agent.volumes }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
+      volumes:
+        - name: wazuh-data
+          hostPath:
+            path: {{ .Values.agent.hostDataPath }}
+            type: DirectoryOrCreate
+        - name: wazuh-config
+          configMap:
+            name: {{ $fullname }}-agent-config
+        {{- if not $token }}
+        - name: wazuh-enrollment
+          secret:
+            secretName: {{ include "wazuh.authd.secretName" . }}
+        {{- end }}
+        {{- if $verifyCa }}
+        - name: wazuh-ca
+          secret:
+            secretName: {{ $join.caSecret | default "remoted-tls" }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- with .Values.agent.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
 {{- end }}

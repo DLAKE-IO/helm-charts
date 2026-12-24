@@ -4,8 +4,6 @@ cert-manager:
   enabled: false
 
 wazuh:
-  master:
-    replicas: 1
   worker:
     replicas: 0
 

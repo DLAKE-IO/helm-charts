@@ -1,16 +1,16 @@
-{{- if .Values.wazuh.worker.enabled }}
+{{- if .Values.wazuh.enabled }}
+{{- $service := .Values.wazuh.agentService }}
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "wazuh.fullname" . }}-manager-worker
+  name: {{ include "wazuh.fullname" . }}-manager-agents
   namespace: {{ .Release.Namespace }}
   labels:
     app: {{ include "wazuh.fullname" . }}-manager
-    node-type: worker
   annotations:
-    {{- toYaml .Values.wazuh.worker.service.annotations | nindent 4 }}
+    {{- toYaml $service.annotations | nindent 4 }}
 spec:
-  type: {{ .Values.wazuh.worker.service.type }}
+  type: {{ $service.type }}
   {{- if and .Values.global .Values.global.dualStack .Values.global.dualStack.enabled }}
   {{- if .Values.global.dualStack.ipFamilyPolicy }}
   ipFamilyPolicy: {{ .Values.global.dualStack.ipFamilyPolicy }}
@@ -21,21 +21,18 @@ spec:
   {{- end }}
   {{- end }}
   ports:
-  {{- range .Values.wazuh.worker.service.ports }}
+    {{- range include "wazuh.manager.agentPorts" . | fromYamlArray }}
     - name: {{ .name }}
-      protocol: {{ .protocol | default "TCP" }}
+      protocol: TCP
       port: {{ .port }}
-      targetPort: {{ .targetPort }}
-      {{- if (and (eq $.Values.wazuh.worker.service.type "NodePort") (not (empty .nodePort))) }}
-      nodePort: {{ .nodePort }}
+      targetPort: {{ .port }}
+      {{- if eq $service.type "NodePort" }}
+      {{- with get $service.nodePorts .name }}
+      nodePort: {{ . }}
       {{- end }}
-  {{- end }}
-{{- if .Values.wazuh.syslog_enable }}
-    - name: syslog
-      port: 514
-      targetPort: 514
-  {{- end }}
+      {{- end }}
+    {{- end }}
+  # Every manager answers agents, the master too.
   selector:
     app: {{ include "wazuh.fullname" . }}-manager
-    node-type: worker
 {{- end }}

@@ -1,45 +1,54 @@
 {{- if .Values.indexer.enabled }}
+{{- $name := printf "%s-indexer" (include "wazuh.indexer.fullname" .) }}
+{{- $image := printf "%s:%v" .Values.indexer.images.repository .Values.indexer.images.tag }}
+{{- $check := dict "httpGet" (dict "path" "/_plugins/_security/health" "port" "indexer-rest" "scheme" "HTTPS") }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ include "wazuh.indexer.fullname" . }}-indexer
+  name: {{ $name }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app: {{ include "wazuh.indexer.fullname" . }}-indexer
+    app: {{ $name }}
   annotations:
     {{- toYaml .Values.indexer.annotations | nindent 4 }}
 spec:
   {{- with .Values.indexer.extraSpec.statefulSet }}
   {{- toYaml . | nindent 2 }}
   {{- end }}
-  serviceName: {{ include "wazuh.indexer.fullname" . }}-indexer-nodes
+  serviceName: {{ $name }}-nodes
   replicas: {{ .Values.indexer.replicas }}
+  # The nodes need each other to form the cluster, and only a formed cluster makes them ready.
+  podManagementPolicy: Parallel
   updateStrategy:
     type: {{ .Values.indexer.updateStrategy }}
   selector:
     matchLabels:
-      app: {{ include "wazuh.indexer.fullname" . }}-indexer
+      app: {{ $name }}
   template:
     metadata:
       labels:
-        app: {{ include "wazuh.indexer.fullname" . }}-indexer
+        app: {{ $name }}
         {{- with .Values.indexer.extraPodLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
       annotations:
+        kubectl.kubernetes.io/default-container: wazuh-indexer
         {{- if .Values.autoreload.enabled }}
         checksum/configmap: {{ include (print $.Template.BasePath "/indexer/configmap.yaml") . | sha256sum }}
         checksum/admin-certificate: {{ include (print $.Template.BasePath "/certs/admin/certificate.yaml") . | sha256sum }}
         checksum/node-certificate: {{ include (print $.Template.BasePath "/certs/node/certificate.yaml") . | sha256sum }}
         {{- end }}
         {{- with .Values.indexer.annotations }}
-            {{- toYaml . | nindent 8 }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
       serviceAccountName: {{ include "wazuh.indexer.serviceAccountName" . }}
       {{- with .Values.indexer.extraSpec.pod }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
+      automountServiceAccountToken: {{ .Values.indexer.serviceAccount.automountServiceAccountToken | default false }}
+      # The variables of the Services, such as WAZUH_PORT, would mix with the settings of the image.
+      enableServiceLinks: false
       {{- with .Values.indexer.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -63,9 +72,8 @@ spec:
       dnsConfig:
         {{- toYaml .Values.indexer.dnsConfig | nindent 8 }}
       {{- end }}
-      {{- if or .Values.indexer.sysctlImage.enabled (gt (len .Values.indexer.initContainers) 0) }}
       initContainers:
-      {{- if .Values.indexer.sysctlImage.enabled }}
+        {{- if .Values.indexer.sysctlImage.enabled }}
         ## Image that performs the sysctl operation to modify Kernel settings (needed sometimes to avoid boot errors)
         - name: sysctl
           image: "{{ .Values.indexer.sysctlImage.images.repository }}:{{ .Values.indexer.sysctlImage.images.tag }}"
@@ -83,75 +91,82 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-      {{- end }}
-      {{- range .Values.indexer.initContainers }}
-        - name: {{ .name }}
-        {{- with .image }}
-          image: {{ . }}
         {{- end }}
-        {{- with .imagePullPolicy }}
-          imagePullPolicy: {{ . }}
-        {{- end }}
-        {{- with .command }}
+        # The indexer runs as 101:101. Volumes it can already write, such as an NFS export, are left alone.
+        - name: volume-ownership
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.indexer.images.pullPolicy }}
           command:
-            {{- toYaml . | nindent 12 }}
-        {{- end }}
-        {{- with .args }}
-          args:
-            {{- toYaml . | nindent 12 }}
-        {{- end }}
-        {{- with .env }}
-          env:
-            {{- toYaml . | nindent 12 }}
-        {{- end }}
-        {{- with .resources }}
+            - /bin/bash
+            - -ec
+            - |
+              for dir in "$@"; do
+                setpriv --reuid=101 --regid=101 --clear-groups test -w "$dir" || chown -R 101:101 "$dir"
+              done
+            - volume-ownership
+            - /var/lib/wazuh-indexer
+            {{- if .Values.indexer.snapshot.enabled }}
+            - {{ .Values.indexer.snapshot.fs.path }}
+            {{- end }}
+          {{- with .Values.indexer.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
-        {{- end }}
-        {{- with .volumeMounts }}
+          {{- end }}
           volumeMounts:
-            {{- toYaml . | nindent 12 }}
+            - name: data
+              mountPath: /var/lib/wazuh-indexer
+            {{- if .Values.indexer.snapshot.enabled }}
+            - name: snapshot-repo
+              mountPath: {{ .Values.indexer.snapshot.fs.path }}
+            {{- end }}
+        {{- with .Values.indexer.initContainers }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
-        {{- with .securityContext }}
-          securityContext:
-            {{- toYaml . | nindent 12 }}
-        {{- end }}
-      {{- end }}
-      {{- end }}
       volumes:
-      - name: indexer-certs
-        secret:
-          secretName: indexer-certs
-          defaultMode: 0600
-      - name: admin-certs
-        secret:
-          secretName: admin-tls
-          defaultMode: 0600
-      - name: node-certs
-        secret:
-          secretName: node-tls
-          defaultMode: 0600
-      - name: indexer-conf
-        configMap:
-          name: {{ include "wazuh.indexer.fullname" . }}-indexer-config
-          defaultMode: 0600
-      - name: indexer-security
-        secret:
-          secretName: {{ include "wazuh.indexer.fullname" . }}-securityconfig
-          defaultMode: 0600
-      {{- if .Values.indexer.snapshot.enabled }}
-      - name: snapshot-repo
-        persistentVolumeClaim:
-          claimName: {{ .Values.indexer.snapshot.fs.existingClaim | default (printf "%s-indexer-snapshots" (include "wazuh.indexer.fullname" .)) }}
-      {{- end }}
-      {{- with .Values.indexer.additionalVolumes }}
-        {{- toYaml . | nindent 6 }}
-      {{- end }}
+        # The image wants these files owned by root and not writable by others, and the indexer has to read them.
+        - name: certs
+          projected:
+            defaultMode: 0444
+            sources:
+              - secret:
+                  name: node-tls
+                  items:
+                    - key: ca.crt
+                      path: root-ca.pem
+                    - key: tls.crt
+                      path: indexer.pem
+                    - key: tls.key
+                      path: indexer-key.pem
+              - secret:
+                  name: admin-tls
+                  items:
+                    - key: tls.crt
+                      path: admin.pem
+                    - key: tls.key
+                      path: admin-key.pem
+                      mode: 0400
+        - name: indexer-security
+          secret:
+            secretName: {{ include "wazuh.indexer.fullname" . }}-securityconfig
+            defaultMode: 0444
+        {{- if .Values.indexer.additionalConfigs }}
+        - name: indexer-conf
+          configMap:
+            name: {{ $name }}-config
+        {{- end }}
+        {{- if .Values.indexer.snapshot.enabled }}
+        - name: snapshot-repo
+          persistentVolumeClaim:
+            claimName: {{ .Values.indexer.snapshot.fs.existingClaim | default (printf "%s-snapshots" $name) }}
+        {{- end }}
+        {{- with .Values.indexer.additionalVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- if .Values.indexer.images.imagePullSecrets.enabled }}
       imagePullSecrets:
-      {{- range .Values.indexer.images.imagePullSecrets.secret }}
+        {{- range .Values.indexer.images.imagePullSecrets.secret }}
         - name: {{ . }}
-      {{- end }}
+        {{- end }}
       {{- end }}
       containers:
         - name: wazuh-indexer
@@ -159,41 +174,37 @@ spec:
           {{- toYaml . | nindent 10 }}
           {{- end }}
           imagePullPolicy: {{ .Values.indexer.images.pullPolicy }}
-          image: "{{ .Values.indexer.images.repository }}:{{ .Values.indexer.images.tag }}"
-          envFrom:
-            - secretRef:
-                name: {{ .Values.indexer.cred.existingSecret | default "indexer-cred" }}
+          image: {{ $image | quote }}
           env:
             - name: OPENSEARCH_JAVA_OPTS
               value: {{ .Values.indexer.env.OPENSEARCH_JAVA_OPTS | quote }}
-            - name: CLUSTER_NAME
-              value: {{ .Values.indexer.env.CLUSTER_NAME | quote }}
-            - name: NETWORK_HOST
-              value: {{ .Values.indexer.env.NETWORK_HOST | quote }}
-            - name: NODE_NAME
+            - name: POD_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            - name: DISCOVERY_SERVICE
-              value: {{ include "wazuh.indexer.fullname" . }}-indexer-rest
-            - name: KUBERNETES_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
-            - name: DISABLE_INSTALL_DEMO_CONFIG
-              value: {{ .Values.indexer.env.DISABLE_INSTALL_DEMO_CONFIG | quote }}
-            {{- if .Values.dashboard.sso.oidc.enabled }}
-            - name: OPENSEARCH_OIDC_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "dashboard.sso.oidc.existingSecret is required" .Values.dashboard.sso.oidc.existingSecret }}
-                  key: {{ .Values.dashboard.sso.oidc.clientIdKey }}
-            - name: OPENSEARCH_OIDC_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "dashboard.sso.oidc.existingSecret is required" .Values.dashboard.sso.oidc.existingSecret }}
-                  key: {{ .Values.dashboard.sso.oidc.clientSecretKey }}
+            # The entrypoint passes every variable with a dot to the indexer, as a setting.
+            - name: cluster.name
+              value: {{ .Values.indexer.env.CLUSTER_NAME | quote }}
+            - name: node.name
+              value: $(POD_NAME)
+            - name: network.host
+              value: {{ .Values.indexer.env.NETWORK_HOST | quote }}
+            # The nodes verify each other by name, so they announce the one in the node certificate.
+            - name: network.publish_host
+              value: $(POD_NAME).{{ $name }}-nodes.{{ .Release.Namespace }}.svc.cluster.local
+            - name: discovery.seed_hosts
+              value: {{ $name }}-nodes
+            - name: cluster.initial_cluster_manager_nodes
+              value: {{ $name }}-0
+            - name: bootstrap.memory_lock
+              value: "false"
+            - name: plugins.security.allow_default_init_securityindex
+              value: "true"
+            {{- if .Values.indexer.snapshot.enabled }}
+            - name: path.repo
+              value: /var/lib/wazuh-indexer/backup,{{ .Values.indexer.snapshot.fs.path }}
             {{- end }}
+            {{- include "wazuh.credentials.env" (dict "root" . "keys" (list "WAZUH_INDEXER_ADMIN_PASSWORD" "WAZUH_INDEXER_KIBANASERVER_PASSWORD" "WAZUH_INDEXER_MANAGER_PASSWORD")) | nindent 12 }}
             {{- if and .Values.indexer.ldap.enabled .Values.indexer.ldap.existingSecret }}
             - name: OPENSEARCH_LDAP_BIND_PASSWORD
               valueFrom:
@@ -208,82 +219,35 @@ spec:
                   name: {{ .Values.indexer.ldap.authz.existingSecret }}
                   key: {{ .Values.indexer.ldap.authz.bindPasswordKey }}
             {{- end }}
-          {{- with .Values.indexer.additionalEnv }}
+            {{- with .Values.indexer.additionalEnv }}
             {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- end }}
           {{- with .Values.indexer.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with .Values.indexer.livenessProbe }}
-          livenessProbe:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
-          {{- with .Values.indexer.readinessProbe }}
-          readinessProbe:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+          {{- include "wazuh.probes" (dict "values" .Values.indexer "check" $check) | nindent 10 }}
           volumeMounts:
             # PVC
-            - mountPath: /var/lib/wazuh-indexer
-              name: wazuh-indexer
+            - name: data
+              mountPath: /var/lib/wazuh-indexer
             # Certs
-            - mountPath: /usr/share/wazuh-indexer/config/certs/node-key.pem
-              name: node-certs
+            {{- range list "root-ca" "indexer" "indexer-key" "admin" "admin-key" }}
+            - name: certs
+              mountPath: /usr/share/wazuh-indexer/config/certs/{{ . }}.pem
+              subPath: {{ . }}.pem
               readOnly: true
-              subPath: tls.key
-            - mountPath: /usr/share/wazuh-indexer/config/certs/node.pem
-              name: node-certs
-              readOnly: true
-              subPath: tls.crt
-            - mountPath: /usr/share/wazuh-indexer/config/certs/root-ca.pem
-              name: node-certs
-              readOnly: true
-              subPath: ca.crt
-            - mountPath: /usr/share/wazuh-indexer/config/certs/admin.pem
-              name: admin-certs
-              readOnly: true
-              subPath: tls.crt
-            - mountPath: /usr/share/wazuh-indexer/config/certs/admin-key.pem
-              name: admin-certs
-              readOnly: true
-              subPath: tls.key
+            {{- end }}
             # Config
-            - name: indexer-conf
-              mountPath: /usr/share/wazuh-indexer/config/opensearch.yml
-              subPath: opensearch.yml
-              readOnly: true
+            {{- range list "config.yml" "roles_mapping.yml" }}
             - name: indexer-security
-              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/internal_users.yml
-              subPath: internal_users.yml
+              mountPath: /usr/share/wazuh-indexer/config/wazuh-indexer-security/{{ . }}
+              subPath: {{ . }}
               readOnly: true
-            - name: indexer-security
-              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/roles.yml
-              subPath: roles.yml
-              readOnly: true
-            - name: indexer-security
-              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/roles_mapping.yml
-              subPath: roles_mapping.yml
-              readOnly: true
-            - name: indexer-security
-              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/config.yml
-              subPath: config.yml
-              readOnly: true
-            - name: indexer-conf
-              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/tenants.yml
-              subPath: tenants.yml
-              readOnly: true
-            - name: indexer-conf
-              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/nodes_dn.yml
-              subPath: nodes_dn.yml
-              readOnly: true
-            - name: indexer-conf
-              mountPath: /usr/share/wazuh-indexer/config/opensearch-security/whitelist.yml
-              subPath: whitelist.yml
-              readOnly: true
+            {{- end }}
             {{- if .Values.indexer.snapshot.enabled }}
-            - mountPath: {{ .Values.indexer.snapshot.fs.path }}
-              name: snapshot-repo
+            - name: snapshot-repo
+              mountPath: {{ .Values.indexer.snapshot.fs.path }}
             {{- end }}
             {{- with .Values.indexer.additionalVolumeMounts }}
             {{- toYaml . | nindent 12 }}
@@ -297,12 +261,10 @@ spec:
     - apiVersion: v1
       kind: PersistentVolumeClaim
       metadata:
-        name: wazuh-indexer
-        {{- if .Values.indexer.pvc.extraLabels }}
+        name: data
+        {{- with .Values.indexer.pvc.extraLabels }}
         labels:
-          {{- with .Values.indexer.pvc.extraLabels }}
           {{- toYaml . | nindent 10 }}
-          {{- end }}
         {{- end }}
       spec:
         accessModes:
@@ -310,12 +272,7 @@ spec:
         resources:
           requests:
             storage: {{ .Values.indexer.storageSize }}
-        {{- $storageClass := .Values.indexer.storageClass }}
-        {{- if $storageClass }}
-        {{- if (eq "-" $storageClass) }}
-        storageClassName: ""
-        {{- else }}
-        storageClassName: {{ $storageClass }}
-        {{- end }}
+        {{- with .Values.indexer.storageClass }}
+        storageClassName: {{ eq "-" . | ternary "" . | quote }}
         {{- end }}
 {{- end }}

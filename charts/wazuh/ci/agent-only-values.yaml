@@ -1,0 +1,15 @@
+# CI values: agents of a cluster whose manager runs somewhere else
+certificates:
+  enabled: false
+indexer:
+  enabled: false
+dashboard:
+  enabled: false
+wazuh:
+  enabled: false
+  authd:
+    existingSecret: wazuh-enrollment
+agent:
+  joinManager:
+    managerHost: wazuh.example.com
+    caSecret: wazuh-manager-ca

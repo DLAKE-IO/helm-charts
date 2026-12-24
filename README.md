@@ -24,7 +24,7 @@ helm pull oci://ghcr.io/dlake-io/charts/<chart-name> --version <version>
 | [cryptgeon](charts/cryptgeon/) | 3.0.0 | 3.0.0-rc.4 | A Helm chart to install cryptgeon |
 | [ocsinventory](charts/ocsinventory/) | 1.4.0 | 2.12.3 | Open Computers and Software Inventory Next Generation is an assets management and deployment solution. |
 | [pingvin-share](charts/pingvin-share/) | 2.0.0 | v2.1.1 | A Helm chart to install Pingvin Share |
-| [wazuh](charts/wazuh/) | 2.8.1 | 4.14.9 | Wazuh is a free and open source security platform that unifies XDR and SIEM protection for endpoints and cloud workloads. |
+| [wazuh](charts/wazuh/) | 3.0.0 | 5.0.0 | Wazuh is a free and open source security platform that unifies XDR and SIEM protection for endpoints and cloud workloads. |
 <!-- END_CHARTS_TABLE -->
 
 > The table above is automatically updated on every release by `scripts/update-readme.py`.
@@ -81,9 +81,11 @@ See [charts/pingvin-share/README.md](charts/pingvin-share/README.md) for full do
 
 ### wazuh
 
-![Version: 2.8.1](https://img.shields.io/badge/Version-2.8.1-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 4.14.9](https://img.shields.io/badge/AppVersion-4.14.9-informational?style=flat-square)
+![Version: 3.0.0](https://img.shields.io/badge/Version-3.0.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 5.0.0](https://img.shields.io/badge/AppVersion-5.0.0-informational?style=flat-square)
 
 Wazuh is a free and open source security platform that unifies XDR and SIEM protection for endpoints and cloud workloads.
+
+Chart 3.x runs Wazuh 5.x and cannot upgrade a Wazuh 4.x release in place — see [Migrating from chart 2.x](charts/wazuh/README.md#migrating-from-chart-2x).
 
 Upstream: [clyso-dr/wazuh-helm](https://github.com/clyso-dr/wazuh-helm) (originally [morgoved/wazuh-helm](https://github.com/morgoved/wazuh-helm))
 

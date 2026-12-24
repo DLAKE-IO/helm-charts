@@ -1,6 +1,3 @@
-{{- if and .Values.webhookListener.enabled (not .Values.certificates.enabled) (not .Values.webhookListener.tls.existingSecret) }}
-{{- fail "webhookListener requires either certificates.enabled=true or webhookListener.tls.existingSecret to be set" }}
-{{- end }}
 {{- if .Values.webhookListener.enabled }}
 apiVersion: v1
 kind: ConfigMap
@@ -11,48 +8,76 @@ metadata:
     app: {{ include "wazuh.fullname" . }}-webhook-listener
 data:
   kubernetes-webhook.py: |
-    #!/var/ossec/framework/python/bin/python3
+    """Receives the audit events of the Kubernetes API server and hands them to the Wazuh engine."""
 
+    import http.client
     import json
     import os
+    import socket
     import ssl
-    from http.server import HTTPServer, BaseHTTPRequestHandler
-    from socket import socket, AF_UNIX, SOCK_DGRAM
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    PORT     = int(os.getenv('WEBHOOK_PORT', '8080'))
-    CERT     = os.getenv('WEBHOOK_CERT', '/certs/tls.crt')
+    PORT = int(os.getenv('WEBHOOK_PORT', '8080'))
+    CERT = os.getenv('WEBHOOK_CERT', '/certs/tls.crt')
     CERT_KEY = os.getenv('WEBHOOK_CERT_KEY', '/certs/tls.key')
 
-    socket_addr = '/var/ossec/queue/sockets/queue'
+    ENGINE_SOCKET = '/var/wazuh-manager/queue/sockets/engine-ingest-http.sock'
+    # First line of a batch: the agent the events belong to. 000 is the manager itself.
+    BATCH_HEADER = 'H ' + json.dumps({'wazuh': {'agent': {'id': '000', 'name': socket.gethostname()}}})
 
-    def send_event(msg):
-        string = '1:k8s:{0}'.format(json.dumps(msg))
-        sock = socket(AF_UNIX, SOCK_DGRAM)
-        sock.connect(socket_addr)
-        sock.send(string.encode())
-        sock.close()
+
+    class EngineConnection(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(self.timeout)
+            self.sock.connect(ENGINE_SOCKET)
+
+
+    def send_events(event_list):
+        # The API server sends lists whose items have no kind or apiVersion. The Wazuh decoder for
+        # Kubernetes needs both, and one event per line.
+        lines = [BATCH_HEADER]
+        for item in event_list['items']:
+            event = {'kind': 'Event', 'apiVersion': event_list['apiVersion'], **item}
+            lines.append('E 1:k8s:' + json.dumps(event))
+        body = '\n'.join(lines) + '\n'
+
+        connection = EngineConnection('localhost', timeout=10)
+        try:
+            connection.request('POST', '/events/enriched', body.encode(), {'Content-Type': 'application/x-wev1'})
+            response = connection.getresponse()
+            if response.status != 200:
+                raise RuntimeError('the engine answered {0}: {1}'.format(response.status, response.read(300)))
+        finally:
+            connection.close()
+
 
     class WebhookHandler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def do_POST(self):
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length)
             try:
-                data = json.loads(body)
-                send_event(data)
-                self.send_response(200)
+                body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                send_events(json.loads(body))
+                status = 200
             except Exception as e:
-                print('Error: {0}'.format(e))
-                self.send_response(500)
+                # The API server sends the batch again after a 500.
+                print('Error: {0!r}'.format(e))
+                status = 500
+            self.send_response(status)
+            self.send_header('Content-Length', '0')
             self.end_headers()
 
         def log_message(self, format, *args):
             print(format % args)
 
+
     if __name__ == '__main__':
-        httpd = HTTPServer(('0.0.0.0', PORT), WebhookHandler)
+        httpd = ThreadingHTTPServer(('0.0.0.0', PORT), WebhookHandler)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(CERT, CERT_KEY)
-        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+        # The handshake runs in the thread of the request, so a silent client cannot block the others.
+        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
         print('Listening on 0.0.0.0:{0}'.format(PORT))
         httpd.serve_forever()
 {{- end }}

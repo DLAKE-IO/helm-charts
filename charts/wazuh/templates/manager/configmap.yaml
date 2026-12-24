@@ -5,16 +5,11 @@ metadata:
   name: {{ include "wazuh.fullname" . }}-manager-config
   namespace: {{ .Release.Namespace }}
 data:
-  script.sh: {{ .Files.Get "files/script.sh" | default "# fallback" | quote }}
-  master.conf: {{ include "wazuh.ossec_config" (dict "root" . "type" "master") | quote }}
-  worker.conf: {{ include "wazuh.ossec_config" (dict "root" . "type" "worker") | quote }}
-  local_decoder.xml: {{ .Files.Get "files/local_decoder.xml" | default "<decoder></decoder>" | quote }}
-  local_rules.xml: {{ .Values.wazuh.localRules | default "<group name=\"local,\"></group>" | quote }}
-  internal_options.conf: {{ .Files.Get "files/internal_options.conf" | default "# fallback" | quote }}
-
-{{- if .Values.wazuh.agentGroupConf }}
-{{- range .Values.wazuh.agentGroupConf }}
+  master.conf: |
+    {{- include "wazuh.manager.conf" (dict "root" . "type" "master") | nindent 4 }}
+  worker.conf: |
+    {{- include "wazuh.manager.conf" (dict "root" . "type" "worker") | nindent 4 }}
+  {{- range .Values.wazuh.agentGroupConf }}
   {{ printf "%s-agent.conf" .name | quote }}: {{ .agent | default "" | quote }}
-{{- end }}
-{{- end }}
+  {{- end }}
 {{- end }}

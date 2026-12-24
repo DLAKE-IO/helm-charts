@@ -1,0 +1,2 @@
+{{- /* Helm renders the deepest templates first. This one lives here to report a problem before another template fails on it. */ -}}
+{{- include "wazuh.validate" . -}}

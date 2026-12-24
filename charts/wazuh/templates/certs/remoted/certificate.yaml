@@ -1,0 +1,15 @@
+{{- if and .Values.certificates.enabled .Values.wazuh.enabled }}
+{{- $manager := printf "%s-manager" (include "wazuh.fullname" .) }}
+{{- $listener := .Values.certificates.agentListener }}
+{{- $dnsNames := concat
+  (include "wazuh.service.dnsNames" (dict "root" . "name" (printf "%s-agents" $manager)) | fromYamlArray)
+  $listener.dnsNames
+}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "wazuh.fullname" . }}-remoted
+  namespace: {{ .Release.Namespace }}
+spec:
+  {{- include "wazuh.certificate.spec" (dict "root" . "secretName" "remoted-tls" "commonName" $manager "extendedUsages" (list "server auth") "dnsNames" $dnsNames "ipAddresses" $listener.ipAddresses) | nindent 2 }}
+{{- end }}

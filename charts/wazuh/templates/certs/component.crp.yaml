@@ -4,21 +4,28 @@ kind: CertificateRequestPolicy
 metadata:
   name: {{ include "wazuh.fullname" . }}-components-policy
   annotations:
-    "helm.sh/hook": pre-install
+    helm.sh/hook: pre-install,pre-upgrade
 spec:
   selector:
     issuerRef:
-      name: {{ .Values.certificates.issuer.name | default (printf "%s-ca-issuer" (include "wazuh.fullname" .)) }}
-      {{- if eq .Values.certificates.issuer.type "ClusterIssuer" }}
-      kind: ClusterIssuer
-      {{- end }}
+      {{- include "wazuh.certificate.issuerRef" . | nindent 6 }}
+  # Anything a request carries that is not listed here is denied.
   allowed:
     # ── This policy is ONLY for end-entity certs, not for CAs
     isCA: false
-    # ── Accept any Common Name (admin, dashboard, node, filebeat, …)
+    # ── Accept any Common Name (admin, dashboard, indexer, manager, …)
     commonName:
       value: "*"
       required: true
+    dnsNames:
+      values: ["*"]
+    ipAddresses:
+      values: ["*"]
+    usages:
+      - digital signature
+      - key encipherment
+      - server auth
+      - client auth
     # ── Subject must match your values.yaml
     subject:
       organizations:

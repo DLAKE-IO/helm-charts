@@ -10,6 +10,8 @@ metadata:
     {{- toYaml .Values.wazuh.service.annotations | nindent 4 }}
 spec:
   clusterIP: None
+  # The workers look the master up before it is ready.
+  publishNotReadyAddresses: true
   {{- if and .Values.global .Values.global.dualStack .Values.global.dualStack.enabled }}
   {{- if .Values.global.dualStack.ipFamilyPolicy }}
   ipFamilyPolicy: {{ .Values.global.dualStack.ipFamilyPolicy }}

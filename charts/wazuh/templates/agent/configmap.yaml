@@ -2,12 +2,13 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "wazuh.indexer.fullname" . }}-agent-local-internal-options
+  name: {{ include "wazuh.fullname" . }}-agent-config
   namespace: {{ .Release.Namespace }}
   labels:
-    app: {{ include "wazuh.indexer.fullname" . }}-agent
+    app: {{ include "wazuh.fullname" . }}-agent
 data:
   local_internal_options.conf: |
+    # Written by the wazuh Helm chart from agent.debug.
     {{- if .Values.agent.debug.enabled }}
     {{- range .Values.agent.debug.modules }}
     {{ . }}.debug={{ $.Values.agent.debug.level }}

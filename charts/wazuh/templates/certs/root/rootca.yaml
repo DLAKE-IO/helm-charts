@@ -1,9 +1,9 @@
-{{- if .Values.certificates.enabled }}
+{{- if and .Values.certificates.enabled (not .Values.certificates.issuer.name) }}
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: {{ include "wazuh.fullname" . }}-root-ca
-  namespace: {{ .Release.Namespace }}  
+  namespace: {{ .Release.Namespace }}
 spec:
   isCA: true
   secretName: {{ include "wazuh.fullname" . }}-root-secret
@@ -18,10 +18,11 @@ spec:
   privateKey:
     algorithm: RSA
     size: 2048
+    # With the same key, a renewed CA still matches the certificates and the enrollment tokens it signed.
+    rotationPolicy: Never
   duration: 87600h # 3650d
   issuerRef:
-    name: {{ .Values.certificates.issuer.name | default (printf "%s-selfsigned-issuer" (include "wazuh.fullname" .)) }}
-    {{- if eq .Values.certificates.issuer.type "ClusterIssuer" }}
-    kind: ClusterIssuer
-    {{- end }}
+    group: cert-manager.io
+    kind: Issuer
+    name: {{ include "wazuh.fullname" . }}-selfsigned-issuer
 {{- end }}

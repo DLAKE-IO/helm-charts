@@ -2,7 +2,38 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
-    "wazuh": { "type": "object" },
+    "credentials": { "type": "object" },
+    "certificates": { "type": "object" },
+    "externalIndexer": { "type": "object" },
+    "wazuh": {
+      "type": "object",
+      "properties": {
+        "config": {
+          "type": "object",
+          "properties": {
+            "remote": {
+              "type": "object",
+              "properties": {
+                "legacy": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "agentService": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+            "annotations": { "type": "object" },
+            "nodePorts": { "type": "object" }
+          }
+        }
+      }
+    },
     "indexer": { "type": "object" },
     "dashboard": {
       "type": "object",
@@ -37,7 +68,17 @@
         }
       }
     },
-    "agent": { "type": "object" },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "joinManager": {
+          "type": "object",
+          "properties": {
+            "tlsVerification": { "type": "string", "enum": ["full", "certificate", "system", "none"] }
+          }
+        }
+      }
+    },
     "cert-manager": { "type": "object" }
   },
   "additionalProperties": true

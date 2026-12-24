@@ -1,9 +1,19 @@
 Wazuh {{ .Chart.AppVersion }} has been deployed.
 
 Components deployed:
+{{- if .Values.wazuh.enabled }}
   - Wazuh Manager (master + workers)
+{{- end }}
+{{- if .Values.indexer.enabled }}
   - Wazuh Indexer (OpenSearch)
+{{- end }}
+{{- if .Values.dashboard.enabled }}
   - Wazuh Dashboard
+{{- end }}
+{{- if .Values.agent.enabled }}
+  - Wazuh Agent (every node)
+{{- end }}
+{{- if .Values.dashboard.enabled }}
 
 Retrieve the dashboard URL:
 {{- if .Values.dashboard.ingress.enabled }}
@@ -15,8 +25,8 @@ Retrieve the dashboard URL:
   Dashboard: via Gateway API HTTPRoute {{ include "wazuh.fullname" $ }}-dashboard (no hostnames set; answers for every host on the Gateway listener)
 {{- end }}
 {{- else }}
-  kubectl port-forward svc/{{ include "wazuh.fullname" . }}-dashboard {{ .Values.dashboard.service.httpPort }}:{{ .Values.dashboard.service.httpPort }}
-  Dashboard: http://localhost:{{ .Values.dashboard.service.httpPort }}
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "wazuh.fullname" . }}-dashboard {{ .Values.dashboard.service.httpPort }}:{{ .Values.dashboard.service.httpPort }}
+  Dashboard: {{ .Values.dashboard.enable_ssl | ternary "https" "http" }}://localhost:{{ .Values.dashboard.service.httpPort }}
 {{- end }}
 {{- if and .Values.dashboard.ingress.enabled .Values.dashboard.httpRoute.enabled }}
 
@@ -51,13 +61,41 @@ otherwise the Gateway returns 5xx (see README "Backend TLS").
 WARNING: dashboard.enable_ssl is true but dashboard.httpRoute.backendTLSPolicy.enabled is false —
 the Gateway sends plain HTTP to the HTTPS dashboard unless you attach your own BackendTLSPolicy.
 {{- end }}
+{{- end }}
+{{- if or .Values.wazuh.enabled .Values.indexer.enabled .Values.dashboard.enabled }}
+{{- $secret := include "wazuh.credentials.secretName" . }}
 
-Default credentials are stored in the dashboard Secret.
+Log into the dashboard as "admin". Its password:
+  kubectl get secret {{ $secret }} -n {{ .Release.Namespace }} -o jsonpath='{.data.WAZUH_INDEXER_ADMIN_PASSWORD}' | base64 -d
+{{- if not .Values.credentials.existingSecret }}
+
+The Secret {{ $secret }} stays after an uninstall, because the volumes hold the same passwords. Delete it
+only together with the volumes. If you render this chart with "helm template" (Argo CD does), set
+credentials.existingSecret: the generated passwords change at every render.
+{{- end }}
+{{- end }}
+{{- if .Values.wazuh.enabled }}
+
+Agents connect to {{ include "wazuh.fullname" . }}-manager-agents:
+{{- range include "wazuh.manager.agentPorts" . | fromYamlArray }}
+  - {{ .port }} ({{ .name }}{{ if ne .name "agents-https" }}, Wazuh 4.x agents only{{ end }})
+{{- end }}
+{{- if not (or .Values.certificates.agentListener.dnsNames .Values.certificates.agentListener.ipAddresses) }}
+To connect agents from outside the cluster, add the address they use to certificates.agentListener:
+Wazuh 5.x agents verify the certificate of the manager.
+{{- end }}
+{{- end }}
+{{- if and .Values.indexer.enabled (not .Values.indexer.sysctlImage.enabled) }}
+
+The indexer needs vm.max_map_count of at least 262144 on its nodes. If its pods do not start, set it there or
+enable indexer.sysctlImage.enabled.
+{{- end }}
+
 Review README.md for full configuration documentation.
 {{- if .Values.webhookListener.enabled }}
 
 WEBHOOK LISTENER (Kubernetes audit log collection):
-  The Wazuh audit webhook listener sidecar is deployed in the manager-master pod.
+  The Wazuh audit webhook listener sidecar is deployed in the manager pods.
   To complete setup:
 
   1. Configure your Kubernetes API server with:
@@ -76,4 +114,7 @@ WEBHOOK LISTENER (Kubernetes audit log collection):
          -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/wazuh-webhook-ca.crt
      Place the base64-encoded value under clusters[0].cluster.certificate-authority-data
      in your webhook kubeconfig.
+
+  5. Enable the "kubernetes" integration in the dashboard, under Ruleset management.
+     Wazuh ships it disabled, and does not decode the events without it.
 {{- end }}

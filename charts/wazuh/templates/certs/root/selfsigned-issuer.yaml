@@ -1,6 +1,5 @@
 # https://cert-manager.io/docs/configuration/selfsigned/
-{{- if .Values.certificates.enabled }}
-{{- if not .Values.certificates.issuer.name }}
+{{- if and .Values.certificates.enabled (not .Values.certificates.issuer.name) }}
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -8,5 +7,4 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   selfSigned: {}
-{{- end -}}
 {{- end }}

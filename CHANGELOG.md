@@ -5,6 +5,7 @@ All notable changes to the dlake Helm Charts repository are documented here.
 ## [Unreleased]
 
 ### Breaking
+- **wazuh** version bump `2.8.1` → `3.0.0`; run Wazuh 5.0.0 (indexer, dashboard, manager, agent). A 4.x release cannot be upgraded in place: the chart refuses to render over one, and its volumes have new names, so install it next to the old release or after removing it (chart README, "Migrating from chart 2.x"). One `credentials` block replaces `indexer.cred`, `dashboard.cred`, `wazuh.apiCred` and `wazuh.key`, and generates what is left empty; Argo CD needs `credentials.existingSecret` and `wazuh.authd.existingSecret`. Agents use the official `wazuh/wazuh-agent` image. Values without a counterpart in 5.0 (syslog listener, SMTP alerts, local rules and decoders) stop the render and name the replacement
 - **pingvin-share** version bump `1.8.0` → `2.0.0`; appVersion `v1.6.1` → `v2.1.1` (the previous default tag is not published for `smp46/pingvin-share-x`); remove unused nginx emptyDir volumes (no chart ships nginx, so nginx2root needs no image change); CI values use chart-default data paths so `ct install` works under `readOnlyRootFilesystem`
 - **cryptgeon** version bump `2.11.0` → `3.0.0`; requires cryptgeon v3: cache URL passed as `CACHE` instead of `REDIS`, liveness probe `/api/live/` → `/`, readiness probe `/` → `/healthz`, appVersion `2.8.2` → `3.0.0-rc.4`; v2 notes are not readable by v3
 
@@ -117,6 +118,22 @@ All notable changes to the dlake Helm Charts repository are documented here.
 ---
 
 ## wazuh
+
+### [3.0.0] — 2026-12-24
+- **Breaking:** run Wazuh 5.0.0; `appVersion` `4.14.9` → `5.0.0`. Wazuh cannot upgrade a 4.x deployment in place: rendering fails when the namespace holds one, and the volume claims are now named `data-<pod>`, so a new installation never opens 4.x data. The chart README describes the migration and lists every changed value
+- **Breaking:** `credentials` replaces `indexer.cred`, `dashboard.cred`, `wazuh.apiCred` and `wazuh.key`. Empty passwords are generated once, stored in the Secret `<fullname>-credentials` and kept after an uninstall. With `helm template` (Argo CD), set `credentials.existingSecret` and `wazuh.authd.existingSecret`
+- **Breaking:** the agent DaemonSet runs `wazuh/wazuh-agent`, enrolls with the password in `wazuh.authd` (at least 16 characters, generated when empty) after verifying the manager, and keeps its identity in `agent.hostDataPath` (`/var/lib/wazuh`) on the node. `agent.joinManager` now takes `managerHost`, `port`, `caSecret` and `tlsVerification`; `agent.enrollmentTokenSecret` enrolls with a token instead
+- **Breaking:** agents connect to the new Service `<fullname>-manager-agents` (`wazuh.agentService`), on 1517 for 5.x agents and on 1514 and 1515 for 4.x ones; `wazuh.config.remote.legacy.enabled: false` closes the last two. `wazuh.worker.service` is gone, `wazuh.master.service` only serves the API, and the load balancer no longer carries it
+- **Breaking:** `filebeat-tls` is replaced by `remoted-tls` and `apid-tls`; with `certificates.enabled: false` both have to exist. An external indexer needs `externalIndexer.caSecret`
+- **Removed:** `wazuh.syslog_enable`, `wazuh.emailNotification`, `wazuh.localRules`, `wazuh.localDecoder`, `wazuh.internalOptions`, `wazuh.env`, `wazuh.initContainer`, `wazuh.fixPermissions`, `wazuh.*.fsGroupChangePolicy`, `wazuh.*.conf`, `indexer.config`, `indexer.ldap.roleMappings.manageWazuhIndex`, `dashboard.sso.oidc.primary`, `dashboard.sso.saml.primary`, `agent.apiCred`, `agent.service`. Setting one of them fails with the replacement
+- Added: `wazuh.config` writes any option of `wazuh-manager.conf` from YAML; `certificates.agentListener` adds names and addresses to the certificate agents verify; every component has a startup probe
+- Changed: the indexer verifies the host names of its nodes, may reach port 443 for threat intelligence, and defaults to a 2 GB heap (2Gi requested, 4Gi limit); the managers default to 1 CPU and 1Gi requested, with 2 CPU and 2Gi as the limit
+- Changed: all certificates come from one issuer. With `certificates.issuer.name`, the chart no longer creates its own CA, and the issuer has to sign with a self-signed root CA
+- Changed: the audit webhook listener sends one event per line to the engine, as the `kubernetes` integration of Wazuh 5.0 expects. Enable that integration in the dashboard
+- Changed: the upgrade Job only loads the authentication settings and the role mappings, so internal users and roles created in the dashboard survive an upgrade
+- Fixed: worker anti-affinity never matched a pod; `agent.podAnnotations` and `indexer.additionalConfigs` templates did not work; the manager got `https://https://…` for an external indexer; the API Service was called `wazuh` in every release; `wazuh.enabled: false` still deployed the managers
+- Fixed: `helm upgrade` restarted pods again after a `kubectl rollout restart`. The pods now also name their main container, so `kubectl logs` and `kubectl exec` work without `-c`
+- Fixed: enabling OIDC or SAML with the default values made the indexer refuse every password, including the ones of the dashboard and the managers, and enabling both dropped one of them. SAML now comes last (`dashboard.sso.saml.order` `1` → `10`), and orders that cannot work fail the render. The default `dashboard.sso.oidc.baseRedirectUrl` lacked `https://`
 
 ### [2.8.1] — 2026-11-04
 - Changed: bump indexer, dashboard and manager image tags `4.14.7` → `4.14.9`; bump `appVersion` to `4.14.9`. Upstream 4.14.8 and 4.14.9 are fix and hardening releases; no configuration changes are required

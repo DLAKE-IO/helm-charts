@@ -10,6 +10,8 @@ metadata:
     {{- toYaml .Values.indexer.service.annotations | nindent 4 }}
 spec:
   clusterIP: None
+  # The nodes look each other up before any of them is ready.
+  publishNotReadyAddresses: true
   {{- if and .Values.global .Values.global.dualStack .Values.global.dualStack.enabled }}
   {{- if .Values.global.dualStack.ipFamilyPolicy }}
   ipFamilyPolicy: {{ .Values.global.dualStack.ipFamilyPolicy }}

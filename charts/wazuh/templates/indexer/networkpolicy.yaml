@@ -40,6 +40,10 @@ spec:
     {{- toYaml . | nindent 4 }}
     {{- end }}
   egress:
+    # Wazuh CTI (Cyber Threat Intelligence)
+    - ports:
+        - protocol: TCP
+          port: 443
     - ports:
         - protocol: TCP
           port: {{ .Values.indexer.service.nodes }}

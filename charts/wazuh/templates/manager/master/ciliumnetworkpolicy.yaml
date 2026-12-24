@@ -1,4 +1,4 @@
-{{- if .Values.wazuh.master.enabled }}
+{{- if and .Values.wazuh.enabled .Values.wazuh.master.enabled }}
 {{- if .Values.wazuh.master.ciliumNetworkPolicy.enabled -}}
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -11,16 +11,15 @@ spec:
       app: {{ include "wazuh.fullname" . }}-manager
       node-type: master
   ingress:
+    {{- include "wazuh.manager.ciliumAgentIngress" . | nindent 4 }}
+    # Server API
     - fromEndpoints:
         - matchLabels:
             app: {{ include "wazuh.fullname" . }}-dashboard
-        - matchLabels:
-            app: {{ include "wazuh.fullname" . }}-agent
-            node-type: agent
       toPorts:
         - ports:
             {{- range .Values.wazuh.master.service.ports }}
-            - port: {{ .port | quote }}
+            - port: {{ .targetPort | quote }}
               protocol: {{ .protocol | default "TCP" }}
             {{- end }}
     - fromEndpoints:
@@ -52,35 +51,6 @@ spec:
             - port: {{ .Values.webhookListener.service.containerPort | quote }}
               protocol: TCP
     {{- end }}
-    {{- end }}
-    {{- if .Values.wazuh.loadBalancer.enabled }}
-    - toPorts:
-        - ports:
-            {{- range .Values.wazuh.master.service.ports }}
-            - port: {{ .port | quote }}
-              protocol: {{ .protocol | default "TCP" }}
-            {{- end }}
-            {{- range .Values.wazuh.worker.service.ports }}
-            - port: {{ .port | quote }}
-              protocol: {{ .protocol | default "TCP" }}
-            {{- end }}
-            {{- if .Values.wazuh.syslog_enable }}
-            - port: "514"
-              protocol: TCP
-            - port: "514"
-              protocol: UDP
-            {{- end }}
-            {{- if .Values.webhookListener.enabled }}
-            - port: {{ .Values.webhookListener.service.containerPort | quote }}
-              protocol: TCP
-            {{- end }}
-      {{- if .Values.wazuh.loadBalancer.sourceCIDRs }}
-      fromCIDR:
-        {{- toYaml .Values.wazuh.loadBalancer.sourceCIDRs | nindent 8 }}
-      {{- else }}
-      fromEntities:
-        - cluster
-      {{- end }}
     {{- end }}
   egress:
     - toEntities:

@@ -1,4 +1,4 @@
-{{- if .Values.wazuh.worker.enabled }}
+{{- if and .Values.wazuh.enabled .Values.wazuh.worker.enabled }}
 {{- if .Values.wazuh.worker.ciliumNetworkPolicy.enabled -}}
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -11,41 +11,7 @@ spec:
       app: {{ include "wazuh.fullname" . }}-manager
       node-type: worker
   ingress:
-    - toPorts:
-        - ports:
-            {{- range .Values.wazuh.worker.service.ports }}
-            - port: {{ .port | quote }}
-              protocol: {{ .protocol | default "TCP" }}
-            {{- end }}
-            {{- if .Values.wazuh.loadBalancer.enabled }}
-            {{- range .Values.wazuh.master.service.ports }}
-            - port: {{ .port | quote }}
-              protocol: {{ .protocol | default "TCP" }}
-            {{- end }}
-            {{- if .Values.wazuh.syslog_enable }}
-            - port: "514"
-              protocol: TCP
-            - port: "514"
-              protocol: UDP
-            {{- end }}
-            {{- end }}
-      {{- if .Values.wazuh.loadBalancer.enabled }}
-      {{- if .Values.wazuh.loadBalancer.sourceCIDRs }}
-      fromCIDR:
-        {{- toYaml .Values.wazuh.loadBalancer.sourceCIDRs | nindent 8 }}
-      {{- else }}
-      fromEntities:
-        - cluster
-      {{- end }}
-      {{- end }}
-    {{- if .Values.wazuh.syslog_enable }}
-    - toPorts:
-        - ports:
-            - port: "514"
-              protocol: TCP
-            - port: "514"
-              protocol: UDP
-    {{- end }}
+    {{- include "wazuh.manager.ciliumAgentIngress" . | nindent 4 }}
     - fromEndpoints:
         - matchLabels:
             app: {{ include "wazuh.fullname" . }}-manager
