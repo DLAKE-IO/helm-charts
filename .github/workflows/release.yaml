@@ -92,9 +92,9 @@ jobs:
             echo "$output"
 
             # helm push outputs:
-            #   Pushed: oci://ghcr.io/owner/charts/name:version
+            #   Pushed: ghcr.io/owner/charts/name:version
             #   Digest: sha256:...
-            pushed_ref=$(echo "$output" | grep "^Pushed:" | sed 's|^Pushed: oci://||')
+            pushed_ref=$(echo "$output" | grep "^Pushed:" | awk '{print $2}')
             digest=$(echo "$output" | grep "^Digest:" | awk '{print $2}')
 
             if [ -z "${digest}" ]; then
